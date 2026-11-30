@@ -1,6 +1,7 @@
 //! IP プロトコルの処理
 use crate::microps::{net, NetError};
 use std::io::Write;
+use crate::microps::util::{cksum16};
 
 pub const IP_VERSION_IPV4: u8 = 4;
 
@@ -33,7 +34,7 @@ pub struct IpHeader {
     /// 識別子
     pub id: u16,
     /// フラグメントフラグ + フラグメントオフセット
-    pub flags_fragment_offset: u16,
+    pub fragment_offset: u16,
     /// 生存時間(Time to Live)
     pub ttl: u8,
     /// 上位プロトコル
@@ -93,7 +94,7 @@ pub fn ip_print(data: &[u8]) {
     let hl = vhl & 0x0f; // ヘッダ長(下 4bit)
     let hlen = (hl as u16) << 2; // ヘッダ長(4バイト単位 -> バイト単位)
     let total = u16::from_be(hdr.total_length);
-    let offset = u16::from_be(hdr.flags_fragment_offset); // 全体を 16 ビット数値として取得
+    let offset = u16::from_be(hdr.fragment_offset); // 全体を 16 ビット数値として取得
     let (id, sum) = (u16::from_be(hdr.id), u16::from_be(hdr.header_checksum));
     let (tos, ttl, protocol) = (hdr.tos, hdr.ttl, hdr.protocol);
     let (src, dst) = (hdr.src_addr, hdr.dst_addr);
@@ -123,7 +124,46 @@ pub fn ip_print(data: &[u8]) {
 /// IP プロトコルの入力処理
 pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     crate::log_debug!("ip_input: dev={}, len={}", dev.name(), data.len());
-    crate::debugdump!(data);
+
+    // IP ヘッダの長さをチェック
+    if data.len() < IP_HDR_SIZE_MIN {
+        crate::log_error!("ip_input: too short, len={}", data.len());
+        return;
+    }
+    // IP ヘッダにキャスト
+    let ip_hdr: IpHeader = unsafe { std::ptr::read_unaligned(data.as_ptr().cast::<IpHeader>()) };
+
+    // バージョンチェック
+    let v = ip_hdr.version_ihl >> 4; // 上位 4bit
+    if v != 4 {
+        crate::log_error!("ip_input: IP version error: v={}", v);
+        return;
+    }
+    // ヘッダ長チェック
+    let hlen = ((ip_hdr.version_ihl & 0x0f) as usize) << 2; // 下位 4bit が 4 バイト単位の長さ
+    if data.len() < hlen {
+        crate::log_error!("ip_input: IP header length error: len={} < hlen={}", data.len(), hlen);
+        return;
+    }
+    // チェックサム
+    if cksum16(data, 0) != 0 {
+        crate::log_error!("ip_input: IP header checksum error");
+        return;
+    }
+    // 長さチェック
+    let total = u16::from_be(ip_hdr.total_length) as usize;
+    if data.len() < total {
+        crate::log_error!("ip_input: IP total length error: len={} < total={}", data.len(), total);
+        return;
+    }
+    // オフセット
+    let offset = u16::from_be(ip_hdr.fragment_offset);
+    if (offset & IP_HDR_FLAG_MF) != 0 || (offset & IP_HDR_OFFSET_MASK) != 0 {
+        crate::log_debug!("ip_input: IP fragments does not support");
+    }
+
+    // IP パケットの詳細を表示
+    ip_print(data);
 }
 
 /// IP プロトコルの初期化

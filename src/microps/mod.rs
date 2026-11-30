@@ -11,6 +11,7 @@
 pub mod error; // エラー処理
 pub mod ip; // IPレイヤー
 pub mod net; // ネットワーク全般
+pub mod util; // ユーティリティ関数
 
 pub use error::NetError;
 
