@@ -160,6 +160,7 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     let offset = u16::from_be(ip_hdr.fragment_offset);
     if (offset & IP_HDR_FLAG_MF) != 0 || (offset & IP_HDR_OFFSET_MASK) != 0 {
         crate::log_debug!("ip_input: IP fragments does not support");
+        return;
     }
 
     // IP パケットの詳細を表示
