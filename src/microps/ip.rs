@@ -146,7 +146,7 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
         return;
     }
     // チェックサム
-    if cksum16(data, 0) != 0 {
+    if cksum16(&data[..hlen], 0) != 0 {
         crate::log_error!("ip_input: IP header checksum error");
         return;
     }
