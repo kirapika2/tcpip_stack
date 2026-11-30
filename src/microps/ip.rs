@@ -141,8 +141,8 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     }
     // ヘッダ長チェック
     let hlen = ((ip_hdr.version_ihl & 0x0f) as usize) << 2; // 下位 4bit が 4 バイト単位の長さ
-    if data.len() < hlen {
-        crate::log_error!("ip_input: IP header length error: len={} < hlen={}", data.len(), hlen);
+    if hlen < IP_HDR_SIZE_MIN || data.len() < hlen {
+        crate::log_error!("ip_input: IP header length error: len={}, hlen={}", data.len(), hlen);
         return;
     }
     // チェックサム
