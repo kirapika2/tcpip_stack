@@ -152,8 +152,8 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     }
     // 長さチェック
     let total = u16::from_be(ip_hdr.total_length) as usize;
-    if data.len() < total {
-        crate::log_error!("ip_input: IP total length error: len={} < total={}", data.len(), total);
+    if total < hlen || data.len() < total {
+        crate::log_error!("ip_input: IP total length error: len={}, hlen={}, total={}", data.len(), hlen, total);
         return;
     }
     // オフセット
