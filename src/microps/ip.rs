@@ -1,7 +1,7 @@
 //! IP プロトコルの処理
 use crate::microps::{net, NetError};
 use std::io::Write;
-use crate::microps::util::{cksum16};
+use crate::microps::util::cksum16;
 
 pub const IP_VERSION_IPV4: u8 = 4;
 
@@ -23,7 +23,7 @@ pub const IP_ADDR_ANY: IpAddr = [0x00, 0x00, 0x00, 0x00];
 pub const IP_ADDR_BROADCAST: IpAddr = [0xFF, 0xFF, 0xFF, 0xFF];
 
 /// IP ヘッダの構造体(最小サイズ)
-#[repr(C, packed)] // packed によりパディングを無効化する
+#[derive(Debug, Clone, Copy)]
 pub struct IpHeader {
     /// バージョン + ヘッダ長
     pub version_ihl: u8,
@@ -47,6 +47,25 @@ pub struct IpHeader {
     pub dst_addr: IpAddr,
 }
 
+impl IpHeader {
+    /// IP ヘッダをネットワークバイトオーダー(BE)から読み取る
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() < IP_HDR_SIZE_MIN { return None; }
+        Some(Self {
+            version_ihl: data[0],
+            tos: data[1],
+            total_length: u16::from_be_bytes([data[2], data[3]]),
+            id: u16::from_be_bytes([data[4], data[5]]),
+            fragment_offset: u16::from_be_bytes([data[6], data[7]]),
+            ttl: data[8],
+            protocol: data[9],
+            header_checksum: u16::from_be_bytes([data[10], data[11]]),
+            src_addr: data[12..16].try_into().unwrap(),
+            dst_addr: data[16..20].try_into().unwrap(),
+        })
+    }
+}
+
 /// フラグメントフラグ (上位 3 ビット)
 pub const IP_HDR_FLAG_MF: u16 = 0x2000; // More Fragments フラグ
 pub const IP_HDR_FLAG_DF: u16 = 0x4000; // Don't Fragment フラグ
@@ -55,7 +74,6 @@ pub const IP_HDR_FLAG_RESERVED: u16 = 0x8000; // 予約済みビット
 /// フラグメントオフセット (下位 13 ビット)
 pub const IP_HDR_OFFSET_MASK: u16 = 0x1FFF;
 
-// ネットワークバイトオーダーとの変換
 /// 文字列を IP アドレスに変換する
 pub fn ip_addr_from_str(s: &str) -> Option<IpAddr> {
     let mut addr = [0u8; IP_ADDR_LEN];
@@ -80,43 +98,34 @@ pub fn ip_addr_to_str(addr: &IpAddr) -> String {
 
 /// IP パケットの詳細(ヘッダの内容)を表示する
 pub fn ip_print(data: &[u8]) {
-    if data.len() < IP_HDR_SIZE_MIN {
+    let Some(hdr) = IpHeader::parse(data) else {
         crate::log_error!("ip_print: too short, len={}", data.len());
         return;
-    }
-    // packed 構造体なのでアラインメントは不問で読み出す
-    let hdr: IpHeader = unsafe { std::ptr::read_unaligned(data.as_ptr().cast::<IpHeader>()) };
+    };
 
-    // フィールドの値はローカルにコピーして使う
-    // packed だとオフセットのアラインメントが保証されていないので参照をとれない
-    let vhl = hdr.version_ihl;
-    let v = vhl >> 4; // バージョン(上 4bit)
-    let hl = vhl & 0x0f; // ヘッダ長(下 4bit)
+    let v = hdr.version_ihl >> 4; // バージョン(上 4bit)
+    let hl = hdr.version_ihl & 0x0f; // ヘッダ長(下 4bit)
     let hlen = (hl as u16) << 2; // ヘッダ長(4バイト単位 -> バイト単位)
-    let total = u16::from_be(hdr.total_length);
-    let offset = u16::from_be(hdr.fragment_offset); // 全体を 16 ビット数値として取得
-    let (id, sum) = (u16::from_be(hdr.id), u16::from_be(hdr.header_checksum));
-    let (tos, ttl, protocol) = (hdr.tos, hdr.ttl, hdr.protocol);
-    let (src, dst) = (hdr.src_addr, hdr.dst_addr);
 
     // stderr のロックを保持して、出力が他スレッドと混ざらないようにする
     // ブロック全体で stderr をロックするため eprintln! ではなく writeln! を使う
     let mut e = std::io::stderr().lock();
-    let _ = writeln!(e, "        vhl: {vhl:#04x} [v: {v}, hl: {hl} ({hlen})]");
-    let _ = writeln!(e, "        tos: {tos:#04x}");
-    let _ = writeln!(e, "      total: {total} (payload: {})", total.saturating_sub(hlen));
-    let _ = writeln!(e, "         id: {id}");
+    let _ = writeln!(e, "        vhl: {:#04x} [v: {}, hl: {} ({})]", hdr.version_ihl, v, hl, hlen);
+    let _ = writeln!(e, "        tos: {:#04x}", hdr.tos);
+    let _ = writeln!(e, "      total: {} (payload: {})", hdr.total_length, hdr.total_length.saturating_sub(hlen));
+    let _ = writeln!(e, "         id: {}", hdr.id);
     let _ = writeln!(
         e,
-        "     offset: {offset:#06x} [flags={:x}, offset={}]",
-        offset >> 13,
-        offset & IP_HDR_OFFSET_MASK
+        "     offset: {:#06x} [flags={:x}, offset={}]",
+        hdr.fragment_offset,
+        hdr.fragment_offset >> 13,
+        hdr.fragment_offset & IP_HDR_OFFSET_MASK
     );
-    let _ = writeln!(e, "        ttl: {ttl}");
-    let _ = writeln!(e, "   protocol: {protocol}");
-    let _ = writeln!(e, "        sum: {sum:#06x}");
-    let _ = writeln!(e, "        src: {}", ip_addr_to_str(&src));
-    let _ = writeln!(e, "        dst: {}", ip_addr_to_str(&dst));
+    let _ = writeln!(e, "        ttl: {}", hdr.ttl);
+    let _ = writeln!(e, "   protocol: {}", hdr.protocol);
+    let _ = writeln!(e, "        sum: {:#06x}", hdr.header_checksum);
+    let _ = writeln!(e, "        src: {}", ip_addr_to_str(&hdr.src_addr));
+    let _ = writeln!(e, "        dst: {}", ip_addr_to_str(&hdr.dst_addr));
     drop(e); // debugdump! が stderr に出すので、ロックを先に解放しておく
     crate::debugdump!(data);
 }
@@ -125,13 +134,10 @@ pub fn ip_print(data: &[u8]) {
 pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     crate::log_debug!("ip_input: dev={}, len={}", dev.name(), data.len());
 
-    // IP ヘッダの長さをチェック
-    if data.len() < IP_HDR_SIZE_MIN {
+    let Some(ip_hdr) = IpHeader::parse(data) else {
         crate::log_error!("ip_input: too short, len={}", data.len());
         return;
-    }
-    // IP ヘッダにキャスト
-    let ip_hdr: IpHeader = unsafe { std::ptr::read_unaligned(data.as_ptr().cast::<IpHeader>()) };
+    };
 
     // バージョンチェック
     let v = ip_hdr.version_ihl >> 4; // 上位 4bit
@@ -151,20 +157,20 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
         return;
     }
     // 長さチェック
-    let total = u16::from_be(ip_hdr.total_length) as usize;
+    let total = ip_hdr.total_length as usize;
     if total < hlen || data.len() < total {
         crate::log_error!("ip_input: IP total length error: len={}, hlen={}, total={}", data.len(), hlen, total);
         return;
     }
     // オフセット
-    let offset = u16::from_be(ip_hdr.fragment_offset);
+    let offset = ip_hdr.fragment_offset;
     if (offset & IP_HDR_FLAG_MF) != 0 || (offset & IP_HDR_OFFSET_MASK) != 0 {
         crate::log_debug!("ip_input: IP fragments does not support");
         return;
     }
 
     // IP パケットの詳細を表示
-    ip_print(data);
+    ip_print(&data[..total]); // イーサネットのパディングを除いた IP パケット部分を表示
 }
 
 /// IP プロトコルの初期化
