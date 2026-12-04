@@ -1,7 +1,7 @@
 //! IP プロトコルの処理
+use crate::microps::util::cksum16;
 use crate::microps::{net, NetError};
 use std::io::Write;
-use crate::microps::util::cksum16;
 
 pub const IP_VERSION_IPV4: u8 = 4;
 
@@ -50,7 +50,9 @@ pub struct IpHeader {
 impl IpHeader {
     /// IP ヘッダをネットワークバイトオーダー(BE)から読み取る
     pub fn parse(data: &[u8]) -> Option<Self> {
-        if data.len() < IP_HDR_SIZE_MIN { return None; }
+        if data.len() < IP_HDR_SIZE_MIN {
+            return None;
+        }
         Some(Self {
             version_ihl: data[0],
             tos: data[1],
@@ -110,9 +112,18 @@ pub fn ip_print(data: &[u8]) {
     // stderr のロックを保持して、出力が他スレッドと混ざらないようにする
     // ブロック全体で stderr をロックするため eprintln! ではなく writeln! を使う
     let mut e = std::io::stderr().lock();
-    let _ = writeln!(e, "        vhl: {:#04x} [v: {}, hl: {} ({})]", hdr.version_ihl, v, hl, hlen);
+    let _ = writeln!(
+        e,
+        "        vhl: {:#04x} [v: {}, hl: {} ({})]",
+        hdr.version_ihl, v, hl, hlen
+    );
     let _ = writeln!(e, "        tos: {:#04x}", hdr.tos);
-    let _ = writeln!(e, "      total: {} (payload: {})", hdr.total_length, hdr.total_length.saturating_sub(hlen));
+    let _ = writeln!(
+        e,
+        "      total: {} (payload: {})",
+        hdr.total_length,
+        hdr.total_length.saturating_sub(hlen)
+    );
     let _ = writeln!(e, "         id: {}", hdr.id);
     let _ = writeln!(
         e,
@@ -148,7 +159,11 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     // ヘッダ長チェック
     let hlen = ((ip_hdr.version_ihl & 0x0f) as usize) << 2; // 下位 4bit が 4 バイト単位の長さ
     if hlen < IP_HDR_SIZE_MIN || data.len() < hlen {
-        crate::log_error!("ip_input: IP header length error: len={}, hlen={}", data.len(), hlen);
+        crate::log_error!(
+            "ip_input: IP header length error: len={}, hlen={}",
+            data.len(),
+            hlen
+        );
         return;
     }
     // チェックサム
@@ -159,7 +174,12 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     // 長さチェック
     let total = ip_hdr.total_length as usize;
     if total < hlen || data.len() < total {
-        crate::log_error!("ip_input: IP total length error: len={}, hlen={}, total={}", data.len(), hlen, total);
+        crate::log_error!(
+            "ip_input: IP total length error: len={}, hlen={}, total={}",
+            data.len(),
+            hlen,
+            total
+        );
         return;
     }
     // オフセット
