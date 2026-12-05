@@ -185,7 +185,7 @@ pub fn ip_input(data: &[u8], dev: &net::NetDevice) {
     // オフセット
     let offset = ip_hdr.fragment_offset;
     if (offset & IP_HDR_FLAG_MF) != 0 || (offset & IP_HDR_OFFSET_MASK) != 0 {
-        crate::log_debug!("ip_input: IP fragmentation is not supported");
+        crate::log_error!("ip_input: IP fragmentation is not supported");
         return;
     }
 
